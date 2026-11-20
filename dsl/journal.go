@@ -62,6 +62,15 @@ const (
 	OccDefActivated // 定义版本激活(draft → active)
 )
 
+// 迁移成因的规范取值:Occurrence.TransitionReason 与 BranchState.TransitionReason
+// 共用。compare 指标只信显式原因,不再用 from/to 猜测"是不是 onError 升级"。
+const (
+	// TransitionReasonDeadline 是等待槽超时后的显式升级路由。
+	TransitionReasonDeadline = "deadline"
+	// TransitionReasonAIOnError 是 ai 节点推理失败/越权/输出违约后的升级路由。
+	TransitionReasonAIOnError = "ai_on_error"
+)
+
 func (k OccKind) String() string {
 	names := [...]string{
 		"started", "event_consumed", "event_released", "node_visited",
@@ -104,6 +113,9 @@ type Occurrence struct {
 	FromNode        string `json:"fromNode,omitempty"`
 	ToNode          string `json:"toNode,omitempty"`
 	TransitionEvent string `json:"transitionEvent,omitempty"`
+	// TransitionReason 显式标记迁移的成因(M3 对比指标用):deadline 超时升级、
+	// ai onError 升级等。字段纯增量,旧日志为空时按 TransitionEvent 兼容推断。
+	TransitionReason string `json:"transitionReason,omitempty"`
 
 	// OccStatus
 	Status string `json:"status,omitempty"`
@@ -170,7 +182,8 @@ func (m *MemoryJournal) Append(occ *Occurrence) error {
 	defer m.mu.Unlock()
 	m.next++
 	occ.Seq = m.next
-	m.occs = append(m.occs, *occ)
+	cp := cloneOccurrence(*occ)
+	m.occs = append(m.occs, cp)
 	if m.maxSeq == nil {
 		m.maxSeq = map[string]int64{}
 	}
@@ -187,13 +200,11 @@ func (m *MemoryJournal) MaxSeq(instanceID string) (int64, error) {
 	return m.maxSeq[instanceID], nil
 }
 
-// Occurrences 返回日志的副本(读取安全)。
+// Occurrences 返回日志的深拷贝(读取安全,修改返回值不会改写入账事实)。
 func (m *MemoryJournal) Occurrences() []Occurrence {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]Occurrence, len(m.occs))
-	copy(out, m.occs)
-	return out
+	return cloneOccurrences(m.occs)
 }
 
 // LoadOccurrences 返回指定实例的事实(按 Seq 升序),实现 JournalReader。
@@ -203,7 +214,7 @@ func (m *MemoryJournal) LoadOccurrences(instanceID string) ([]Occurrence, error)
 	var out []Occurrence
 	for _, occ := range m.occs {
 		if occ.InstanceID == instanceID {
-			out = append(out, occ)
+			out = append(out, cloneOccurrence(occ))
 		}
 	}
 	return out, nil
@@ -243,6 +254,11 @@ func applyOcc(ctx *ExecutionContext, occ *Occurrence) error {
 	case OccStarted:
 		ctx.InstanceID = occ.InstanceID
 		ctx.ExecutionID = occ.ExecutionID
+		// 精确复现开始时刻:旧测试曾用秒级容差掩盖"折叠后 StartedAt 变成
+		// 恢复当时时间"的偏差,时间旅行/重放要求逐字段一致。
+		if !occ.Time.IsZero() {
+			ctx.StartedAt = occ.Time
+		}
 	case OccEventConsumed:
 		if occ.Event != nil {
 			if occ.Event.ID != "" {
@@ -375,6 +391,7 @@ func cloneScope(s *ParallelScope) *ParallelScope {
 		cp.Branches = make(map[string]*BranchState, len(s.Branches))
 		for id, b := range s.Branches {
 			bcp := *b
+			bcp.Actor = b.Actor.clone()
 			cp.Branches[id] = &bcp
 		}
 	}

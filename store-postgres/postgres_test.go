@@ -3,6 +3,7 @@ package storepostgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -292,4 +293,52 @@ func hasPrincipalRequired(res *dsl.ExecutionResult) bool {
 		}
 	}
 	return false
+}
+
+func TestDecodeOccurrenceJSONNumbers(t *testing.T) {
+	const numbers = `{
+		"regular": 42,
+		"large": 9007199254740993,
+		"maxInt64": 9223372036854775807,
+		"minInt64": -9223372036854775808,
+		"overflowInt64": 9223372036854775808,
+		"underflowInt64": -9223372036854775809,
+		"fraction": 1.25,
+		"exponent": 1e3,
+		"overflowFloat": 1e10000,
+		"nested": [{"large": 9007199254740993}, true, null]
+	}`
+	payload := []byte(`{
+		"event": {"payload": {"numbers": ` + numbers + `}},
+		"varValue": {"numbers": ` + numbers + `},
+		"outcome": {"numbers": ` + numbers + `}
+	}`)
+
+	occ, err := decodeOccurrence(payload)
+	if err != nil {
+		t.Fatalf("decode occurrence: %v", err)
+	}
+	wantNumbers := map[string]interface{}{
+		"regular":        int64(42),
+		"large":          int64(9007199254740993),
+		"maxInt64":       int64(9223372036854775807),
+		"minInt64":       int64(-9223372036854775808),
+		"overflowInt64":  json.Number("9223372036854775808"),
+		"underflowInt64": json.Number("-9223372036854775809"),
+		"fraction":       float64(1.25),
+		"exponent":       float64(1000),
+		"overflowFloat":  json.Number("1e10000"),
+		"nested": []interface{}{
+			map[string]interface{}{"large": int64(9007199254740993)}, true, nil,
+		},
+	}
+	if occ.Event == nil || !reflect.DeepEqual(occ.Event.Payload, map[string]interface{}{"numbers": wantNumbers}) {
+		t.Errorf("event payload numbers changed: %#v", occ.Event)
+	}
+	if !reflect.DeepEqual(occ.VarValue, map[string]interface{}{"numbers": wantNumbers}) {
+		t.Errorf("variable numbers changed: %#v", occ.VarValue)
+	}
+	if !reflect.DeepEqual(occ.Outcome, map[string]interface{}{"numbers": wantNumbers}) {
+		t.Errorf("outcome numbers changed: %#v", occ.Outcome)
+	}
 }

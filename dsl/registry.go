@@ -96,7 +96,7 @@ func (r *DefinitionRegistry) RegisterVersion(def *ProcessDef, info *VersionInfo)
 			return nil, fmt.Errorf("registry conflict: %s@%s already registered with different content (hash %s)",
 				def.ID, def.Version, existing.Hash)
 		}
-		return existing, nil
+		return cloneVersionEntry(existing), nil
 	}
 
 	entry := &VersionEntry{
@@ -119,14 +119,22 @@ func (r *DefinitionRegistry) RegisterVersion(def *ProcessDef, info *VersionInfo)
 	sort.Strings(versions)
 	r.idOrders[def.ID] = versions
 
-	return entry, nil
+	return cloneVersionEntry(entry), nil
+}
+
+func cloneVersionEntry(entry *VersionEntry) *VersionEntry {
+	if entry == nil {
+		return nil
+	}
+	cp := *entry
+	return &cp
 }
 
 // GetVersion 取指定版本的注册信息;不存在返回 nil。
 func (r *DefinitionRegistry) GetVersion(id, version string) *VersionEntry {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.byID[id][version]
+	return cloneVersionEntry(r.byID[id][version])
 }
 
 // Versions 按 ASCII 版本号排序返回所有注册条目。
@@ -137,7 +145,7 @@ func (r *DefinitionRegistry) Versions(id string) []*VersionEntry {
 	versions := r.idOrders[id]
 	out := make([]*VersionEntry, 0, len(versions))
 	for _, v := range versions {
-		out = append(out, byVersion[v])
+		out = append(out, cloneVersionEntry(byVersion[v]))
 	}
 	return out
 }

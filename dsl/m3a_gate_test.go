@@ -85,7 +85,7 @@ func TestM3A_CompareRunsReportsRoutingEscalationAndCost(t *testing.T) {
 		}
 	}
 	a := append(base("a"), Occurrence{Seq: 3, InstanceID: "a", ExecutionID: "exec-a", Kind: OccTransition,
-		FromNode: "ai", ToNode: "human", TransitionEvent: "ai_result"})
+		FromNode: "ai", ToNode: "human", TransitionEvent: "ai_result", TransitionReason: TransitionReasonAIOnError})
 	b := append(base("b"), Occurrence{Seq: 3, InstanceID: "b", ExecutionID: "exec-b", Kind: OccTransition,
 		FromNode: "ai", ToNode: "end", TransitionEvent: "ai_result"})
 
@@ -108,6 +108,7 @@ func TestM3A_CompareRunsReportsRoutingEscalationAndCost(t *testing.T) {
 
 	// 路由一致时 agreement=1;同一路由重复比较必须稳定。
 	b[2].ToNode = "human"
+	b[2].TransitionReason = TransitionReasonAIOnError
 	same, err := CompareRuns(def, a, b)
 	if err != nil {
 		t.Fatalf("CompareRuns same route: %v", err)

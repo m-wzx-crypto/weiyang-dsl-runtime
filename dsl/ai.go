@@ -161,19 +161,23 @@ func parseAIResult(payload map[string]interface{}) AIResult {
 	return r
 }
 
-// resolveAINext 处理 AI 结果并给出迁移目标:
-//  1. 任何 AI 侧失败(推理失败 / 输出缺字段 / schema 违约 / 有界代理越权)
-//     → onError 升级(未声明则节点失败);
-//  2. 结构化输出按 schema 校验后写回变量;
-//  3. 声明 choose 时执行有界代理路由(choice ∉ 候选集 = 越权);
-//  4. 未声明 choose 时按 when 条件路由 → 默认分支。
+// resolveAINext 处理 AI 结果并给出迁移目标(兼容包装,见 resolveAINextDetailed)。
 func resolveAINext(def *ProcessDef, ctx *ExecutionContext, node *Node, result AIResult) (string, error) {
+	next, _, err := resolveAINextDetailed(def, ctx, node, result)
+	return next, err
+}
+
+// resolveAINextDetailed 是 resolveAINext 的完整形态:escalated 标记本次迁移
+// 是否为 onError 升级(推理失败 / 输出缺字段 / schema 违约 / 有界代理越权)。
+// 调用方据此把 TransitionReasonAIOnError 落账,运行对比不再靠 from/to 猜测——
+// 正常路由恰好指向 onError 目标时不会被误计为升级。
+func resolveAINextDetailed(def *ProcessDef, ctx *ExecutionContext, node *Node, result AIResult) (string, bool, error) {
 	ai := node.Ai
-	onError := func(reason string) (string, error) {
+	onError := func(reason string) (string, bool, error) {
 		if ai.OnError != "" && def.Nodes[ai.OnError] != nil {
-			return ai.OnError, nil
+			return ai.OnError, true, nil
 		}
-		return "", fmt.Errorf("ai node %q: %s", node.ID, reason)
+		return "", false, fmt.Errorf("ai node %q: %s", node.ID, reason)
 	}
 
 	if result.Error != "" {
@@ -207,7 +211,7 @@ func resolveAINext(def *ProcessDef, ctx *ExecutionContext, node *Node, result AI
 		}
 		for _, tr := range node.Transitions {
 			if tr.Case == result.Choice {
-				return tr.Next, nil
+				return tr.Next, false, nil
 			}
 		}
 		return onError(fmt.Sprintf("no case transition for choice %q", result.Choice))
@@ -215,12 +219,12 @@ func resolveAINext(def *ProcessDef, ctx *ExecutionContext, node *Node, result AI
 
 	next, err := evalWhenChain(node, ctx.Variables, ctx.engine())
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if next != "" {
-		return next, nil
+		return next, false, nil
 	}
-	return "", fmt.Errorf("ai node %q: no route for ai result", node.ID)
+	return "", false, fmt.Errorf("ai node %q: no route for ai result", node.ID)
 }
 
 var promptVarRe = regexp.MustCompile(`\{\{\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s*\}\}`)

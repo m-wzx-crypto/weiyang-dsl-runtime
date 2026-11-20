@@ -12,10 +12,13 @@
 package storepostgres
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
+	"strings"
 	"time"
 
 	dsl "github.com/m-wzx-crypto/weiyang-dsl-runtime/dsl"
@@ -148,14 +151,70 @@ func scanOccurrences(rows *sql.Rows) ([]dsl.Occurrence, error) {
 		if err := rows.Scan(&seq, &payload); err != nil {
 			return nil, fmt.Errorf("scan occurrence: %w", err)
 		}
-		var occ dsl.Occurrence
-		if err := json.Unmarshal(payload, &occ); err != nil {
+		occ, err := decodeOccurrence(payload)
+		if err != nil {
 			return nil, fmt.Errorf("unmarshal occurrence: %w", err)
 		}
 		occ.Seq = seq
 		out = append(out, occ)
 	}
 	return out, rows.Err()
+}
+
+// decodeOccurrence 保留动态字段中的 JSON 数字字面值。能表示为 int64 的整数
+// 归一化为 int64，超出范围的整数保留 json.Number；小数和指数优先归一化为
+// float64，超出 float64 范围时同样保留 json.Number，避免拒绝合法历史日志。
+func decodeOccurrence(payload []byte) (dsl.Occurrence, error) {
+	var occ dsl.Occurrence
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.UseNumber()
+	if err := dec.Decode(&occ); err != nil {
+		return occ, err
+	}
+	var trailing interface{}
+	if err := dec.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return occ, fmt.Errorf("multiple JSON values")
+		}
+		return occ, err
+	}
+	if occ.Event != nil && occ.Event.Payload != nil {
+		occ.Event.Payload = normalizeJSONNumbers(occ.Event.Payload).(map[string]interface{})
+	}
+	occ.VarValue = normalizeJSONNumbers(occ.VarValue)
+	if occ.Outcome != nil {
+		occ.Outcome = normalizeJSONNumbers(occ.Outcome).(map[string]interface{})
+	}
+	return occ, nil
+}
+
+func normalizeJSONNumbers(value interface{}) interface{} {
+	switch value := value.(type) {
+	case json.Number:
+		text := value.String()
+		if !strings.ContainsAny(text, ".eE") {
+			if integer, err := value.Int64(); err == nil {
+				return integer
+			}
+			return value
+		}
+		if decimal, err := value.Float64(); err == nil {
+			return decimal
+		}
+		return value
+	case map[string]interface{}:
+		for key, item := range value {
+			value[key] = normalizeJSONNumbers(item)
+		}
+		return value
+	case []interface{}:
+		for i, item := range value {
+			value[i] = normalizeJSONNumbers(item)
+		}
+		return value
+	default:
+		return value
+	}
 }
 
 // MaxSeq 返回实例日志的最大序号(空日志返回 0)。dsl.JournalProgress 实现,

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"time"
 )
@@ -309,10 +310,13 @@ func (c *ExecutionContext) AcceptEvent(ev Event) bool {
 	return true
 }
 
-// deepCopyValue 递归复制事件载荷中的容器(map/slice),标量原样返回。
-// 与 copyMap 的区别:copyMap 只复制顶层(供 Snapshot 的变量表用,宿主约定不就地
-// 改值),入账的事件载荷必须连嵌套容器一起私有化。
+// deepCopyValue 递归复制载荷/变量中的容器(map/slice/array,含非 interface 的
+// 类型化容器),标量原样返回。与 copyMap 的区别:copyMap 只复制顶层(供 Snapshot
+// 的变量表用,宿主约定不就地改值),入账的数据必须连嵌套容器一起私有化。
 func deepCopyValue(v interface{}) interface{} {
+	if v == nil {
+		return nil
+	}
 	switch t := v.(type) {
 	case map[string]interface{}:
 		out := make(map[string]interface{}, len(t))
@@ -326,9 +330,59 @@ func deepCopyValue(v interface{}) interface{} {
 			out[i] = deepCopyValue(x)
 		}
 		return out
+	}
+
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Map:
+		if rv.IsNil() {
+			return v
+		}
+		out := reflect.MakeMapWithSize(rv.Type(), rv.Len())
+		iter := rv.MapRange()
+		for iter.Next() {
+			item := iter.Value()
+			if item.Kind() == reflect.Interface && item.IsNil() {
+				out.SetMapIndex(iter.Key(), reflect.Zero(rv.Type().Elem()))
+				continue
+			}
+			copied := deepCopyValue(item.Interface())
+			out.SetMapIndex(iter.Key(), reflect.ValueOf(copied))
+		}
+		return out.Interface()
+	case reflect.Slice:
+		if rv.IsNil() {
+			return v
+		}
+		out := reflect.MakeSlice(rv.Type(), rv.Len(), rv.Len())
+		for i := 0; i < rv.Len(); i++ {
+			out.Index(i).Set(deepCopyElement(rv.Index(i)))
+		}
+		return out.Interface()
+	case reflect.Array:
+		out := reflect.New(rv.Type()).Elem()
+		for i := 0; i < rv.Len(); i++ {
+			out.Index(i).Set(deepCopyElement(rv.Index(i)))
+		}
+		return out.Interface()
 	default:
 		return v
 	}
+}
+
+// deepCopyElement 复制容器元素并保持元素静态类型(interface 元素解包后
+// 重新装回,标量元素原样返回)。
+func deepCopyElement(item reflect.Value) reflect.Value {
+	if item.Kind() == reflect.Interface {
+		if item.IsNil() {
+			return reflect.Zero(item.Type())
+		}
+		return reflect.ValueOf(deepCopyValue(item.Elem().Interface()))
+	}
+	if item.CanInterface() {
+		return reflect.ValueOf(deepCopyValue(item.Interface())).Convert(item.Type())
+	}
+	return item
 }
 
 func deepCopyPayload(m map[string]interface{}) map[string]interface{} {

@@ -233,7 +233,7 @@ func (r *Runtime) fireWaiting(slotKey string, w *WaitingState, res *ExecutionRes
 			return
 		}
 		if slotKey == instanceSlot {
-			assignTransition(r.Ctx, res, node.ID, w.Next, "deadline")
+			assignTransition(r.Ctx, res, node.ID, w.Next, "deadline", TransitionReasonDeadline)
 			// 升级目标可能是 waiting 节点(如升级审批人/人工复核):直接停靠,
 			// 不走 drain(drain 会先 Step 该节点,破坏等待语义)。
 			if target := r.Def.Nodes[w.Next]; isWaitingNode(target) {
@@ -248,6 +248,7 @@ func (r *Runtime) fireWaiting(slotKey string, w *WaitingState, res *ExecutionRes
 		if scope := r.scopeOfBranch(slotKey); scope != nil {
 			if b := scope.Branches[slotKey]; b != nil {
 				b.Actor = systemPrincipal()
+				b.TransitionReason = TransitionReasonDeadline
 				b.CurrentNode = w.Next
 				r.journalBranch(scope.ForkNode, b)
 				r.advanceBranch(scope, b, res)

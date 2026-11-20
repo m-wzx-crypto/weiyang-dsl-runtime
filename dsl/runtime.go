@@ -13,9 +13,14 @@ func WithExecutionContext(ctx *ExecutionContext) RuntimeOption {
 	return func(r *Runtime) { r.Ctx = ctx }
 }
 
-// WithExpressionEngine 覆盖默认的表达式引擎。
+// WithExpressionEngine 覆盖默认的表达式引擎。显式注入的引擎会同步到执行
+// 上下文(Step/分支求值统一读 Ctx.Engine),否则自定义引擎会被上下文创建时
+// 绑定的默认引擎静默屏蔽。
 func WithExpressionEngine(engine ExpressionEngine) RuntimeOption {
-	return func(r *Runtime) { r.Engine = engine }
+	return func(r *Runtime) {
+		r.Engine = engine
+		r.engineExplicit = true
+	}
 }
 
 // WithOrchestrator 注入副作用编排器（自带重试语义）。
@@ -75,6 +80,10 @@ type Runtime struct {
 	// MaxNodeVisits 是单实例内单个节点的执行次数上限(0 = 默认 500,负数 =
 	// 禁用熔断)。WithMaxNodeVisits 可配。
 	MaxNodeVisits int
+
+	// engineExplicit 标记表达式引擎是否被调用方显式指定:显式指定时必须
+	// 覆盖上下文已有的默认引擎;未显式指定时保留上下文自带的引擎。
+	engineExplicit bool
 }
 
 // maxNodeVisits 返回生效的节点执行次数上限。
@@ -124,7 +133,7 @@ func NewRuntime(def *ProcessDef, sideEffects SideEffectExecutor, opts ...Runtime
 	if r.Engine == nil {
 		r.Engine = DefaultExpressionEngine
 	}
-	if r.Ctx != nil && r.Ctx.Engine == nil {
+	if r.Ctx != nil && (r.engineExplicit || r.Ctx.Engine == nil) {
 		r.Ctx.Engine = r.Engine
 	}
 	// Journal 单一事实源:无论 WithJournal 与 WithExecutionContext 的注入顺序,
@@ -142,9 +151,14 @@ func NewRuntime(def *ProcessDef, sideEffects SideEffectExecutor, opts ...Runtime
 func (r *Runtime) Start(instanceID, executionID string, vars map[string]interface{}, ev Event) *ExecutionResult {
 	r.Ctx.InstanceID = instanceID
 	r.Ctx.ExecutionID = executionID
+	// 开始时间与 OccStarted 载荷共用同一时刻:折叠/恢复据此精确复现
+	// StartedAt,而不是取恢复当时的墙钟。
+	startedAt := time.Now()
+	r.Ctx.StartedAt = startedAt
 	r.Ctx.record(OccStarted, func(o *Occurrence) {
 		o.InstanceID = instanceID
 		o.ExecutionID = executionID
+		o.Time = startedAt
 	})
 	if vars != nil {
 		for k, v := range vars {
@@ -682,6 +696,7 @@ func (r *Runtime) feedBranch(scope *ParallelScope, b *BranchState, res *Executio
 	// 分支被事件推进:离开等待点,deadline 不再触发;保存本次决策主体,
 	// 随分支快照折叠恢复。
 	b.Actor = r.Ctx.CurrentEvent.Principal.clone()
+	b.TransitionReason = ""
 	r.clearWaiting(b.ID)
 	if err := leaveNode(r.Def, r.Ctx, node, view, engine); err != nil {
 		b.Status = StatusFailed
@@ -729,10 +744,11 @@ func (r *Runtime) feedAI(scope *ParallelScope, b *BranchState, node *Node, res *
 		}
 	}
 	r.Ctx.IncrVisit(node.ID)
-	next, err := resolveAINext(r.Def, r.Ctx, node, result)
+	next, escalated, err := resolveAINextDetailed(r.Def, r.Ctx, node, result)
 	if err != nil {
 		b.Status = StatusFailed
 		b.Done = true
+		b.TransitionReason = ""
 		r.journalBranch(scope.ForkNode, b)
 		if scope.OnFail == "fail" {
 			res.Errors = append(res.Errors, err)
@@ -740,6 +756,11 @@ func (r *Runtime) feedAI(scope *ParallelScope, b *BranchState, node *Node, res *
 		return true
 	}
 	b.Actor = r.Ctx.CurrentEvent.Principal.clone()
+	if escalated {
+		b.TransitionReason = TransitionReasonAIOnError
+	} else {
+		b.TransitionReason = ""
+	}
 	r.clearWaiting(b.ID)
 	b.CurrentNode = next
 	r.journalBranch(scope.ForkNode, b)

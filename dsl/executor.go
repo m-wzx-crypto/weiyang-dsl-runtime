@@ -199,14 +199,18 @@ func stepProcessAI(def *ProcessDef, ctx *ExecutionContext, node *Node, res *Exec
 		return res
 	}
 	result := parseAIResult(ctx.CurrentEvent.Payload)
-	next, err := resolveAINext(def, ctx, node, result)
+	next, escalated, err := resolveAINextDetailed(def, ctx, node, result)
 	if err != nil {
 		res.Errors = append(res.Errors, err)
 		ctx.setStatus(StatusFailed)
 		res.Transition = &StateTransition{From: node.ID, Status: "failed", Event: evName}
 		return res
 	}
-	assignTransition(ctx, res, node.ID, next, evName)
+	reason := ""
+	if escalated {
+		reason = TransitionReasonAIOnError
+	}
+	assignTransition(ctx, res, node.ID, next, evName, reason)
 	return res
 }
 
@@ -275,18 +279,20 @@ func finishTransition(def *ProcessDef, ctx *ExecutionContext, node *Node, view *
 		res.Transition = &StateTransition{From: node.ID, Status: "failed", Event: event}
 		return res
 	}
-	assignTransition(ctx, res, node.ID, to, event)
+	assignTransition(ctx, res, node.ID, to, event, "")
 	return res
 }
 
-// assignTransition 记录一次前向迁移，更新上下文的当前节点。
-func assignTransition(ctx *ExecutionContext, res *ExecutionResult, from, to, event string) {
+// assignTransition 记录一次前向迁移，更新上下文的当前节点。reason 非空时
+// 作为 Occurrence.TransitionReason 落账(deadline / ai_on_error 等显式成因)。
+func assignTransition(ctx *ExecutionContext, res *ExecutionResult, from, to, event, reason string) {
 	ctx.setStatus(StatusRunning)
 	ctx.CurrentNode = to
 	ctx.record(OccTransition, func(o *Occurrence) {
 		o.FromNode = from
 		o.ToNode = to
 		o.TransitionEvent = event
+		o.TransitionReason = reason
 		// deadline/timer 等引擎自产迁移没有外部 Event.Principal;
 		// 给内部事实稳定 system 归属,避免升级决策成为无主事实。
 		if event == "deadline" || event == "timer" || event == "wake" {

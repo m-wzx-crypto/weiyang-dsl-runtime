@@ -41,7 +41,11 @@ type BranchState struct {
 	Done  bool
 	// ArrivedJoin 记录该分支所汇聚到的 join 节点 ID（若经由 join 结束）。
 	ArrivedJoin string
-	FinishedAt  time.Time
+	// TransitionReason 记录最近一次推进该分支的显式成因(deadline / ai_on_error)。
+	// 纯增量字段:旧日志/普通事件推进为空;compare 据此统计并行分支上的升级,
+	// 不再只统计线性 OccTransition。
+	TransitionReason string
+	FinishedAt       time.Time
 }
 
 // ParallelScope 表示一次 fork/join 的完整并行作用域。

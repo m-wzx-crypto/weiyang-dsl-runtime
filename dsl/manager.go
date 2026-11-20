@@ -176,11 +176,16 @@ func (m *Manager) load(instanceID string) (*ProcessDef, *Runtime, *InstanceRecor
 		}
 	}
 
-	rt := NewRuntime(def, m.SideEffects,
+	opts := []RuntimeOption{
 		WithExecutionContext(ctx),
 		WithJournal(m.Journal),
 		WithOrchestrator(m.Orchestrator),
-		WithAutoCompensate())
+	}
+	// 自动补偿遵循 Manager 配置:默认关闭,与 Runtime 的默认语义一致。
+	if m.AutoCompensate {
+		opts = append(opts, WithAutoCompensate())
+	}
+	rt := NewRuntime(def, m.SideEffects, opts...)
 	if m.OnJournalError != nil {
 		rt.Ctx.OnJournalError = m.OnJournalError
 	}
@@ -272,10 +277,14 @@ func (m *Manager) Start(defID, instanceID, tenantID string, vars map[string]inte
 	if err := m.Store.CreateInstance(rec); err != nil {
 		return nil, err
 	}
-	rt := NewRuntime(def, m.SideEffects,
+	opts := []RuntimeOption{
 		WithJournal(m.Journal),
 		WithOrchestrator(m.Orchestrator),
-		WithAutoCompensate())
+	}
+	if m.AutoCompensate {
+		opts = append(opts, WithAutoCompensate())
+	}
+	rt := NewRuntime(def, m.SideEffects, opts...)
 	if rt.Ctx != nil {
 		rt.Ctx.TenantID = tenantID
 		if m.OnJournalError != nil {

@@ -86,6 +86,9 @@ func ExportEvidence(definitions []*ProcessDef, registry *DefinitionRegistry, def
 		if err != nil {
 			return nil, fmt.Errorf("export evidence: hash %s@%s: %w", def.ID, def.Version, err)
 		}
+		if hash != entry.Hash {
+			return nil, fmt.Errorf("export evidence: registered definition hash mismatch at %s@%s", def.ID, def.Version)
+		}
 		history = append(history, EvidenceDefinition{Definition: clone, Hash: hash, Info: entry.Info})
 	}
 	sort.Slice(history, func(i, j int) bool {
@@ -195,6 +198,24 @@ func VerifyEvidence(bundle *EvidenceBundle) error {
 			state.Proposer != version.Info.Proposer || state.Owner != version.Info.Owner {
 			return fmt.Errorf("verify evidence definition log: activation does not match definition at entry %d", i)
 		}
+		// 激活语义门:证据里的激活事实必须是真实通过的激活——active 状态、
+		// 非零激活时间、完整激活人,且事实 Actor 与快照 ActivatedBy 逐字段一致。
+		// 否则 draft/伪造主体的事实可以重签 hash 链后冒充可验证证据。
+		if state.Status != ActivationActive {
+			return fmt.Errorf("verify evidence definition log: activation status is %q at entry %d", state.Status, i)
+		}
+		if state.ActivatedAt.IsZero() {
+			return fmt.Errorf("verify evidence definition log: zero activation time at entry %d", i)
+		}
+		if state.Proposer == "" || state.Owner == "" {
+			return fmt.Errorf("verify evidence definition log: missing proposer/owner at entry %d", i)
+		}
+		if state.ActivatedBy == nil || state.ActivatedBy.Kind == "" || state.ActivatedBy.ID == "" {
+			return fmt.Errorf("verify evidence definition log: invalid activation principal at entry %d", i)
+		}
+		if !samePrincipal(occ.Actor, state.ActivatedBy) {
+			return fmt.Errorf("verify evidence definition log: actor does not match activation principal at entry %d", i)
+		}
 	}
 
 	execHead, err := verifyEvidenceChain(bundle.ExecutionLog)
@@ -232,6 +253,14 @@ func VerifyEvidence(bundle *EvidenceBundle) error {
 		return fmt.Errorf("verify evidence: root hash mismatch")
 	}
 	return nil
+}
+
+func samePrincipal(a, b *Principal) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Kind == b.Kind && a.ID == b.ID && a.DisplayName == b.DisplayName &&
+		a.Model == b.Model && a.ModelVersion == b.ModelVersion && a.PromptVersion == b.PromptVersion
 }
 
 func exportEvidenceChain(occs []Occurrence) ([]EvidenceEntry, error) {

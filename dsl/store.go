@@ -153,26 +153,34 @@ func (s *MemoryInstanceStore) ListWakeable(now time.Time, limit int) ([]Instance
 	return s.filter(func(r InstanceRecord) bool {
 		return r.Status == StatusWaiting.String() &&
 			r.WakeUpAt != nil && !r.WakeUpAt.After(now)
-	}, limit)
+	}, limit, func(a, b InstanceRecord) bool {
+		if a.WakeUpAt.Equal(*b.WakeUpAt) {
+			return a.InstanceID < b.InstanceID
+		}
+		return a.WakeUpAt.Before(*b.WakeUpAt)
+	})
 }
 
 func (s *MemoryInstanceStore) ListByStatus(status string, limit int) ([]InstanceRecord, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.filter(func(r InstanceRecord) bool { return r.Status == status }, limit)
+	return s.filter(func(r InstanceRecord) bool { return r.Status == status }, limit,
+		func(a, b InstanceRecord) bool { return a.InstanceID < b.InstanceID })
 }
 
-func (s *MemoryInstanceStore) filter(pred func(InstanceRecord) bool, limit int) ([]InstanceRecord, error) {
+// filter 先收集全部匹配项,再按 less 排序,最后才应用 limit——若在排序前按
+// map 遍历顺序截断,最早到期的实例可能被本轮扫描错过(与 Postgres 的
+// ORDER BY wake_up_at LIMIT 行为分叉)。
+func (s *MemoryInstanceStore) filter(pred func(InstanceRecord) bool, limit int, less func(a, b InstanceRecord) bool) ([]InstanceRecord, error) {
 	var out []InstanceRecord
 	for _, r := range s.recs {
 		if pred(r) {
 			out = append(out, r)
-			if limit > 0 && len(out) >= limit {
-				break
-			}
 		}
 	}
-	// 稳定排序便于测试与观测:按 InstanceID 字典序。
-	sort.Slice(out, func(i, j int) bool { return out[i].InstanceID < out[j].InstanceID })
+	sort.Slice(out, func(i, j int) bool { return less(out[i], out[j]) })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
 	return out, nil
 }
