@@ -7,6 +7,9 @@
 .vscode/
 *.swp
 
+# 工作区本地记录,永不提交
+.workbuddy/
+
 # 构建产物与日志
 *.log
 certs/
