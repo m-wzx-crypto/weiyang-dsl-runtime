@@ -1,14 +1,19 @@
 # Weiyang DSL Runtime
 
-The **runtime base** for multi-tenant SaaS, featuring an **event-driven DSL workflow engine**.
+**Validate an AI-generated JSON workflow before it runs, then replay its execution from recorded events.** Weiyang is a Go workflow engine with static analysis, type checking and recovery.
 
-This repository is stripped of business code and keeps only the directly runnable infrastructure layer:
+[JSON example](#dsl-example) · [Run the tests](#quick-start) · [Replay and recovery](#deterministic-kernel-journal) · [SaaS infrastructure](#saas-infrastructure)
 
-- **API Gateway**: OpenResty + Lua based (JWT auth, tenant rate limits, IP blacklist, throttling, WebSocket, SSE)
-- **Infrastructure Orchestration**: Docker Compose definitions for PostgreSQL / Redis / Qdrant / MinIO
-- **Monitoring**: Prometheus + Grafana with assorted exporters
-- **Log Collection**: Filebeat (Tencent Cloud CLS output, injected via environment variables)
-- **DSL Workflow Engine**: a zero-business-dependency Go event-driven orchestration engine (the core highlight of this repo)
+### Follow an approval request
+
+In the [example below](#dsl-example), submitting a request triggers an amount check. Try tracing two inputs through the same definition.
+
+| Amount | Matching condition | Next node |
+| ---: | --- | --- |
+| 10,000 | `amount <= 10000` | `manager_approve` |
+| 10,001 | `amount > 10000` | `gm_approve` |
+
+To inspect how the engine handles a definition and its history, start with the [validator tests](dsl/validator_test.go), [runtime tests](dsl/runtime_test.go) and [journal tests](dsl/journal_test.go). The Go tests below run separately from the Docker Compose stack.
 
 ## DSL Workflow Engine
 
@@ -315,6 +320,13 @@ for _, line := range dsl.Diff(v1, v2).Changes { fmt.Println(line) }
 ```
 
 W5 turns activation into a fact. A registered version starts as `draft`; `Activator.Activate` moves it to `active` only when the version's registration carries **both** proposer and accountable owner (`ErrAttributionRequired` otherwise) and the acting principal is identified (`ErrPrincipalRequired` otherwise). Identity is not invented twice — hash and attribution come straight from the registry entry. The `draft → active` flip is appended to the journal as a **definition-level** fact (`OccDefActivated`, keyed by `defId`/`defVersion`, never by instance), so "which content went live, who proposed it, who owns it, who let it go live and when" is answerable from the definition ledger alone; if the fact cannot be journaled, the activation itself fails and the state stays `draft`.
+
+## SaaS infrastructure
+
+- **API Gateway**: OpenResty + Lua based (JWT auth, tenant rate limits, IP blacklist, throttling, WebSocket, SSE)
+- **Infrastructure Orchestration**: Docker Compose definitions for PostgreSQL / Redis / Qdrant / MinIO
+- **Monitoring**: Prometheus + Grafana with assorted exporters
+- **Log Collection**: Filebeat (Tencent Cloud CLS output, injected via environment variables)
 
 ## Architecture
 
