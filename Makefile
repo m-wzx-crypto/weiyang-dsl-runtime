@@ -15,10 +15,13 @@ PG_COMPOSE   := docker compose -f docker-compose.base.yml
 PG_CONTAINER := modumind-postgres
 PG_TEST_DSN  := postgres://devuser:devpass@localhost:5432/dsl_test?sslmode=disable
 
-.PHONY: help demo ci fmt fmt-check vet test test-pg
+.PHONY: help demo demo-ai ci fmt fmt-check vet test test-pg
 
 help: ## 列出可用目标
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
+
+demo-ai: ## Compare two simulated AI replies and replay both routes
+	cd dsl && go run ./cmd/triage
 
 demo: ## Run, audit and replay an approval
 	cd dsl && go run ./cmd/demo

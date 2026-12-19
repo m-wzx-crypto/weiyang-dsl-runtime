@@ -2,29 +2,41 @@
 
 **A Trustworthy Execution Runtime for AI Agents**
 
-Weiyang is an embeddable Go engine for business workflows where people and AI agents make decisions. Your application calls the model. Weiyang checks its response against the choices and output schema you declare in JSON, then records what happened so you can audit and replay the run.
+[![CI](https://github.com/m-wzx-crypto/weiyang-dsl-runtime/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/m-wzx-crypto/weiyang-dsl-runtime/actions/workflows/ci.yml) · [Go 1.22+](dsl/go.mod) · [Apache 2.0](LICENSE) · [简体中文](README.zh-CN.md)
+
+Weiyang is an embeddable Go workflow engine. Define the routes an AI agent can take in JSON, record who made each decision, and replay a run without calling the model again.
 
 [Quick start](#quick-start) · [AI decisions](#ai-native-nodes-bounded-agency) · [Audit and replay](#audit-and-replay) · [Roadmap](ROADMAP.md)
 
 ## Try it in five minutes
 
-Run this from the repository root with Go 1.22+ and Make. The demo uses simulated people and needs no model credentials or database.
+A customer writes *“I was charged twice.”* Your model can classify the ticket as `billing`, `technical` or `other`. What happens if it answers `refund`?
 
 ```bash
-make demo
+git clone https://github.com/m-wzx-crypto/weiyang-dsl-runtime.git
+cd weiyang-dsl-runtime
+make demo-ai
 ```
 
-Watch Alice submit a request for 10,001 units. The general manager approves it. The demo then reads the evidence file back from disk, verifies its integrity and reconstructs the moment the request was still waiting for approval.
+```text
+Model reply: billing   Route: billing         Replay: billing
+Model reply: refund    Route: manual_review   Replay: manual_review
+```
 
-### What can an AI agent decide?
+The [workflow](dsl/cmd/triage/triage.json) sends undeclared choices to human review through `onError`. The [Go example](dsl/cmd/triage/main.go) reconstructs both routes from recorded events and checks them against the live runs. No refund tool is involved.
 
-In the [ticket triage example](#ai-native-nodes-bounded-agency), the model can choose `billing`, `technical` or `other`. If it returns an undeclared choice, the workflow sends the ticket to `manual_review`. The workflow author defines that fallback in advance.
+Both demos use simulated inputs. You need Go 1.22+ and Make, with no model credentials or database. Without Make, run `cd dsl` and then `go run ./cmd/triage` or `go run ./cmd/demo`.
 
-The current runtime constrains routing and structured output. Tool allowlists and cumulative limits on spending and other effects are [planned for M4](ROADMAP.md#m4--bounded-capability).
+| What to try from the repository root | Command | What to look for |
+| --- | --- | --- |
+| Compare two model replies | `make demo-ai` | The recorded and replayed routes agree |
+| Audit an approval | `make demo` | A JSON evidence file and the state before approval |
+
+Your application calls the model and authenticates actors. Weiyang checks declared choices and structured output. Tool allowlists and cumulative spending limits are [planned for M4](ROADMAP.md#m4--bounded-capability).
 
 ### Follow an approval request
 
-In the [example below](#dsl-example), submitting a request triggers an amount check. Try tracing two inputs through the same definition.
+Try the [approval demo](dsl/cmd/demo/approval.json) on either side of its threshold. The [quick start](#quick-start) shows how to inspect the recorded decisions.
 
 | Amount | Matching condition | Next node |
 | ---: | --- | --- |
@@ -457,7 +469,7 @@ Build the gateway: `docker build -t gateway ./gateway`
 
 ## Support & Contact
 
-If you encounter any issues during deployment or find a bug in the engine, please contact **m15635229542@163.com**. I am available online 24/7 to help address deployment problems and engine issues.
+[Open an issue](https://github.com/m-wzx-crypto/weiyang-dsl-runtime/issues/new) with a minimal workflow, the command you ran and the expected and observed routes. Use synthetic data and remove credentials and private records. For private deployment questions, contact **m15635229542@163.com**.
 
 ## License
 

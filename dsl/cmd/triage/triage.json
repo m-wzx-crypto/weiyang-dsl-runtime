@@ -1,0 +1,27 @@
+{
+  "id": "ticket_triage",
+  "version": "2.0",
+  "nodes": [
+    {"id":"start", "type":"start", "transitions":[{"event":"submit","next":"triage"}]},
+    {
+      "id": "triage",
+      "type": "ai",
+      "requirePrincipal": true,
+      "ai": {
+        "prompt": "Classify ticket {{ticket}}",
+        "choose": ["billing", "technical", "other"],
+        "onError": "manual_review"
+      },
+      "transitions": [
+        {"case":"billing", "next":"billing"},
+        {"case":"technical", "next":"technical"},
+        {"case":"other", "next":"other"}
+      ]
+    },
+    {"id":"billing", "type":"approval", "transitions":[{"event":"resolve","next":"end"}]},
+    {"id":"technical", "type":"approval", "transitions":[{"event":"resolve","next":"end"}]},
+    {"id":"other", "type":"approval", "transitions":[{"event":"resolve","next":"end"}]},
+    {"id":"manual_review", "type":"approval", "transitions":[{"event":"resolve","next":"end"}]},
+    {"id":"end", "type":"end"}
+  ]
+}
