@@ -9,12 +9,7 @@ package dsl
 func cloneOccurrence(occ Occurrence) Occurrence {
 	cp := occ
 	cp.Actor = occ.Actor.clone()
-	if occ.Event != nil {
-		event := *occ.Event
-		event.Principal = occ.Event.Principal.clone()
-		event.Payload = deepCopyPayload(occ.Event.Payload)
-		cp.Event = &event
-	}
+	cp.Event = cloneEvent(occ.Event)
 	cp.VarValue = deepCopyValue(occ.VarValue)
 	if occ.Branch != nil {
 		branch := *occ.Branch
@@ -76,4 +71,14 @@ func cloneOccurrences(occs []Occurrence) []Occurrence {
 		out[i] = cloneOccurrence(occs[i])
 	}
 	return out
+}
+
+func cloneEvent(event *Event) *Event {
+	if event == nil {
+		return nil
+	}
+	cp := *event
+	cp.Principal = event.Principal.clone()
+	cp.Payload = deepCopyPayload(event.Payload)
+	return &cp
 }

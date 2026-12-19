@@ -105,3 +105,27 @@ func TestRegression_RegistryReturnsIndependentEntries(t *testing.T) {
 		t.Fatalf("Versions return mutated registry: %+v", final)
 	}
 }
+
+func TestRegression_SnapshotIsolatesMutableState(t *testing.T) {
+	c := &ExecutionContext{
+		Variables:         map[string]interface{}{"tags": []string{"original"}},
+		CurrentEvent:      &Event{Principal: &Principal{ID: "alice"}, Payload: map[string]interface{}{"ids": []int{1}}},
+		Waitings:          map[string]*WaitingState{"slot": {Actor: &Principal{ID: "bob"}}},
+		SideEffectResults: []SideEffectResult{{Outcome: map[string]interface{}{"ok": true}}},
+		UndoStack:         []UndoEntry{{Effect: SideEffect{Payload: []byte("a"), Compensation: &SideEffect{Payload: []byte("b")}}}},
+	}
+	s := c.Snapshot()
+	s.Variables["tags"].([]string)[0] = "changed"
+	s.CurrentEvent.Principal.ID = "changed"
+	s.CurrentEvent.Payload["ids"].([]int)[0] = 2
+	s.Waitings["slot"].Actor.ID = "changed"
+	s.SideEffectResults[0].Outcome["ok"] = false
+	s.UndoStack[0].Effect.Payload[0] = 'x'
+	s.UndoStack[0].Effect.Compensation.Payload[0] = 'y'
+	if c.Variables["tags"].([]string)[0] != "original" || c.CurrentEvent.Principal.ID != "alice" ||
+		c.CurrentEvent.Payload["ids"].([]int)[0] != 1 || c.Waitings["slot"].Actor.ID != "bob" ||
+		c.SideEffectResults[0].Outcome["ok"] != true || string(c.UndoStack[0].Effect.Payload) != "a" ||
+		string(c.UndoStack[0].Effect.Compensation.Payload) != "b" {
+		t.Fatal("snapshot mutation changed live execution state")
+	}
+}

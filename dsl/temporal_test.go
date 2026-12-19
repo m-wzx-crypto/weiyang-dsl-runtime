@@ -163,3 +163,24 @@ func TestV2_InvalidTemporalConfigRejected(t *testing.T) {
 		}
 	}
 }
+
+func TestRegression_ConsecutiveTimersWakeIndependently(t *testing.T) {
+	def := temporalDef()
+	def.Nodes["remind"] = &Node{ID: "remind", Type: "timer", Duration: "4h", Transitions: []Transition{{Next: "end"}}}
+	r := NewRuntime(def, nil, WithJournal(NewMemoryJournal()))
+	r.Start("i", "e", nil, Event{ID: "s", Name: "submit"})
+	for _, id := range []string{"wait", "remind"} {
+		due, ok := r.NextWakeup()
+		if !ok || r.Ctx.CurrentNode != id {
+			t.Fatalf("expected timer %s", id)
+		}
+		if res := r.WakeDue(due); res.HasErrors() {
+			t.Fatal(res.Errors)
+		}
+		requireFoldEq(t, def, r)
+		assertResumeEq(t, def, r)
+	}
+	if r.Status() != StatusCompleted {
+		t.Fatalf("timers stalled in %s", r.Status())
+	}
+}

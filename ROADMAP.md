@@ -204,11 +204,11 @@ green. Where a claim in this document can be checked by running something, the
 check is expected to live in the test suite:
 
 - `go test ./... -race` green, in CI, for **every** module in the repository.
-  `dsl/` and `store-postgres/` are separate modules; CI today builds and tests
-  only `dsl/`. Bringing `store-postgres/` into CI is a prerequisite for M1, not a
-  follow-up to it — M1 changes the shape of what the journal stores, and the
-  Postgres store is what stores it.
-- Fold exactness enforced by property tests, not convention.
+  CI runs separate jobs for `dsl/` and `store-postgres/`, including PostgreSQL
+  integration tests for the store.
+- W8 rechecked M1–M3. All three gates remain green. The fold property suite
+  runs 100 fixed seeds, including timers and simulated AI callbacks. Each
+  flow must complete and agree with journal replay and snapshot recovery.
 - Every interception (out-of-bounds choice, schema violation, budget breach,
   human override) appends a journaled occurrence of a declared kind — asserted by
   test, not by documentation.

@@ -136,3 +136,29 @@ func TestRegression_ResumeAtRejectsNilDefinition(t *testing.T) {
 		t.Fatal("ResumeAt(nil) must return an error instead of panicking")
 	}
 }
+
+func TestRegression_ParallelJoinWaitsForSeparateDecision(t *testing.T) {
+	def := parallelDef()
+	for _, id := range []string{"b1", "b2"} {
+		def.Nodes[id].Transitions[0].Next = "confirm"
+	}
+	def.Nodes["confirm"] = &Node{ID: "confirm", Type: "approval", RequirePrincipal: true,
+		Transitions: []Transition{{Event: "b2ok", Next: "end"}}}
+	r := NewRuntime(def, nil, WithJournal(NewMemoryJournal()))
+	r.Start("i", "e", nil, Event{ID: "s", Name: "submit"})
+	r.Feed(Event{ID: "1", Name: "b1ok"})
+	res := r.Feed(Event{ID: "2", Name: "b2ok"})
+	if res.HasErrors() || r.Status() != StatusWaiting || r.Ctx.CurrentNode != "confirm" {
+		t.Fatalf("expected separate confirmation, got %s at %s: %v", r.Status(), r.Ctx.CurrentNode, res.Errors)
+	}
+	requireFoldEq(t, def, r)
+	ev := Event{ID: "3", Name: "b2ok"}
+	if !principalRejected(r.Feed(ev)) {
+		t.Fatal("confirmation requires a principal")
+	}
+	ev.Principal = &Principal{Kind: PrincipalHuman, ID: "reviewer"}
+	if res := r.Feed(ev); res.HasErrors() || r.Status() != StatusCompleted {
+		t.Fatalf("confirmation failed: %v", res.Errors)
+	}
+	requireFoldEq(t, def, r)
+}

@@ -13,7 +13,7 @@ import (
 //   - Runtime.WakeDue 在到达时刻把到期的等待槽转化为确定性的前向迁移,超时
 //     因此成为"引擎自产的、带幂等键的事件",与外部事件先到先得。
 //
-// 唤醒命令的幂等键形如 wake:<slot>:<kind>:<visit>,环路流程二次经过同一
+// 唤醒命令的幂等键形如 wake:<slot>:<node>:<kind>:<visit>,环路流程二次经过同一
 // timer/deadline 节点不会与上一轮混淆。
 
 // WaitingState 描述一个等待槽:实例(或并行分支)正停在哪个节点、为什么等待、
@@ -159,7 +159,7 @@ func (r *Runtime) WakeDue(now time.Time) *ExecutionResult {
 			break
 		}
 		// 幂等:同一等待轮次的唤醒只生效一次(消息重放安全)。
-		wakeID := fmt.Sprintf("wake:%s:%s:%d", slot, w.Kind, w.Visit)
+		wakeID := fmt.Sprintf("wake:%q:%q:%s:%d", slot, w.NodeID, w.Kind, w.Visit)
 		if !r.Ctx.TryConsumeEvent(wakeID) {
 			r.clearWaiting(slot)
 			continue

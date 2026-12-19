@@ -265,7 +265,7 @@ func applyOcc(ctx *ExecutionContext, occ *Occurrence) error {
 				ctx.processedEvents[occ.Event.ID] = occ.Time.UnixNano()
 			}
 			// 领域事件(经 AcceptEvent 入账,带 Name)成为新的当前事件;纯幂等键
-			// 消费(TryConsumeEvent,如 wake:slot:kind:visit,无 Name)只入去重表,
+			// 消费(TryConsumeEvent,如 wake:slot:node:kind:visit,无 Name)只入去重表,
 			// 不污染当前事件——否则 FoldTo 到 wake 幂等点会折出一个无 Name、无
 			// 归属的幽灵事件,而 live 在该时刻的 CurrentEvent 是 nil/上一个领域事件。
 			if occ.Event.Name != "" {

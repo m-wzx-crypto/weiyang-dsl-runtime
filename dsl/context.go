@@ -311,8 +311,7 @@ func (c *ExecutionContext) AcceptEvent(ev Event) bool {
 }
 
 // deepCopyValue 递归复制载荷/变量中的容器(map/slice/array,含非 interface 的
-// 类型化容器),标量原样返回。与 copyMap 的区别:copyMap 只复制顶层(供 Snapshot
-// 的变量表用,宿主约定不就地改值),入账的数据必须连嵌套容器一起私有化。
+// 类型化容器),标量原样返回。
 func deepCopyValue(v interface{}) interface{} {
 	if v == nil {
 		return nil
@@ -462,13 +461,19 @@ func (c *ExecutionContext) VisitOf(nodeID string) int {
 	return c.VisitCounts[nodeID]
 }
 
-// Snapshot 返回当前上下文的一份快照（浅拷贝），用于读取/持久化。它不从持有锁的
-// 结构体整体拷贝（避免复制 sync.Mutex），只搬运纯数据字段，内部可变 map 单独复制；
-// Scopes 以深拷贝返回(分支状态在推进入口中会被就地改写,共享引用会让并发的
-// Snapshot/Savepoint 读取到撕裂状态),CurrentEvent 以引用共享。
+// Snapshot 在锁内复制可持久化的流程数据,隔离嵌套容器、归属和补偿载荷。
+// 表达式引擎仍由运行时共享。
 func (c *ExecutionContext) Snapshot() *ExecutionContext {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	results := append([]SideEffectResult(nil), c.SideEffectResults...)
+	for i := range results {
+		results[i].Outcome = deepCopyPayload(results[i].Outcome)
+	}
+	undo := append([]UndoEntry(nil), c.UndoStack...)
+	for i := range undo {
+		undo[i].Effect = cloneSideEffectValue(undo[i].Effect)
+	}
 	return &ExecutionContext{
 		ProcessID:         c.ProcessID,
 		DefinitionID:      c.DefinitionID,
@@ -477,14 +482,14 @@ func (c *ExecutionContext) Snapshot() *ExecutionContext {
 		TenantID:          c.TenantID,
 		CurrentNode:       c.CurrentNode,
 		Status:            c.Status,
-		Variables:         copyMap(c.Variables),
+		Variables:         deepCopyPayload(c.Variables),
 		Metadata:          copyStringMap(c.Metadata),
-		CurrentEvent:      c.CurrentEvent,
+		CurrentEvent:      cloneEvent(c.CurrentEvent),
 		Engine:            c.Engine,
 		Scopes:            cloneScopes(c.Scopes),
 		Waitings:          copyWaitings(c.Waitings),
-		SideEffectResults: append([]SideEffectResult(nil), c.SideEffectResults...),
-		UndoStack:         append([]UndoEntry(nil), c.UndoStack...),
+		SideEffectResults: results,
+		UndoStack:         undo,
 		VisitCounts:       copyVisitCounts(c.VisitCounts),
 		Attempt:           c.Attempt,
 		StartedAt:         c.StartedAt,
@@ -502,14 +507,6 @@ func cloneScopes(scopes []*ParallelScope) []*ParallelScope {
 	out := make([]*ParallelScope, len(scopes))
 	for i, s := range scopes {
 		out[i] = cloneScope(s)
-	}
-	return out
-}
-
-func copyMap(m map[string]interface{}) map[string]interface{} {
-	out := make(map[string]interface{}, len(m))
-	for k, v := range m {
-		out[k] = v
 	}
 	return out
 }
@@ -537,6 +534,7 @@ func copyWaitings(m map[string]*WaitingState) map[string]*WaitingState {
 	out := make(map[string]*WaitingState, len(m))
 	for k, v := range m {
 		cp := *v
+		cp.Actor = v.Actor.clone()
 		out[k] = &cp
 	}
 	return out

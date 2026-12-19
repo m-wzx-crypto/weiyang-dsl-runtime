@@ -497,7 +497,13 @@ func (r *Runtime) settleScope(scope *ParallelScope, res *ExecutionResult) *Execu
 
 	if scope.satisfied() {
 		if err := r.completeParallel(res); err == nil && r.Ctx.Status == StatusRunning {
-			// 汇合后从 join 节点继续前进（真正的 Join→Next，而非直接判定完成）。
+			// 自动推导的汇合点可能本身就要等待。最后一个分支的事件
+			// 已被消费,不能再次用于驱动汇合点的决策。
+			if node := r.Def.Nodes[r.Ctx.CurrentNode]; isWaitingNode(node) {
+				r.parkInstance(node, res)
+				r.Ctx.setStatus(StatusWaiting)
+				return res
+			}
 			return r.drain(res)
 		}
 		return res

@@ -23,7 +23,7 @@ import (
 	"testing"
 )
 
-const propSeedCount = 40
+const propSeedCount = 100
 
 // principalRejected 判别一次 Feed 是否被 M1 强制点回拒(哨兵可判别)。
 func principalRejected(res *ExecutionResult) bool {
@@ -51,12 +51,14 @@ type propFlow struct {
 //     requirePrincipal(M1 强制点:无归属决策被结构性拒绝);
 //   - condition:按 when 表达式路由,必须有无条件兜底(变量保证两条路可达);
 //     一条 when 出口可能再插入一个 approval,增加"等事件点"的拓扑多样性;
+//   - timer:按 NextWakeup 唤醒,无需真实等待。
+//   - ai:宿主捕获推理命令,回传关联的候选选择与模型归属。
 //   - parallel:fork 2-3 个 approval 分支,分支以公共后继为自动 join
 //     (与 runtime_test.go 的 parallelDef 同形)。分支上的决策归属强制在
 //     W3(M1c)补全,故分支节点不声明 requirePrincipal。
 //
 // 返回值 events 汇总定义声明的全部外部事件,供随机驱动器投递。
-func genPropFlow(rng *rand.Rand, defID string) *propFlow {
+func genPropFlow(rng *rand.Rand, defID string, async bool) *propFlow {
 	def := &ProcessDef{ID: defID, Version: "1.0", StartNode: "start", Nodes: map[string]*Node{}}
 
 	amount := float64(100 + 200*rng.Intn(10)) // 100..1900
@@ -77,7 +79,21 @@ func genPropFlow(rng *rand.Rand, defID string) *propFlow {
 	entry := "end"
 	segCount := 1 + rng.Intn(4) // 1..4 段
 	for i := segCount - 1; i >= 0; i-- {
-		switch rng.Intn(3) {
+		// 前 40 个种子保留原来的随机序列,新增种子混入 timer 和 ai。
+		kinds := 3
+		if async {
+			kinds = 5
+		}
+		switch rng.Intn(kinds) {
+		case 3:
+			id := fmt.Sprintf("timer%d", i)
+			def.Nodes[id] = &Node{ID: id, Type: "timer", Duration: fmt.Sprintf("%dh", 1+rng.Intn(24)), Transitions: []Transition{{Next: entry}}}
+			entry = id
+		case 4:
+			id := fmt.Sprintf("ai%d", i)
+			def.Nodes[id] = &Node{ID: id, Type: "ai", Ai: &AIConfig{Prompt: "review {{amount}}", Choose: []string{"accept", "review"}},
+				Transitions: []Transition{{Case: "accept", Next: entry}, {Case: "review", Next: entry}}}
+			entry = id
 		case 0: // approval
 			id, ev := fmt.Sprintf("ap%d", i), fmt.Sprintf("approve%d", i)
 			def.Nodes[id] = &Node{ID: id, Type: "approval",
@@ -165,7 +181,7 @@ func assertIncrementalFoldEq(t *testing.T, def *ProcessDef, occs []Occurrence) {
 
 func runPropSeed(t *testing.T, seed int64) {
 	rng := rand.New(rand.NewSource(seed))
-	flow := genPropFlow(rng, fmt.Sprintf("prop_%d", seed))
+	flow := genPropFlow(rng, fmt.Sprintf("prop_%d", seed), seed > 40)
 
 	if vr := Validate(flow.def); !vr.IsValid {
 		t.Fatalf("generated definition failed deploy-time validation: %v", vr.Errors)
@@ -184,7 +200,8 @@ func runPropSeed(t *testing.T, seed int64) {
 	}
 
 	j := NewMemoryJournal()
-	r := NewRuntime(flow.def, NewInMemorySideEffectExecutor(), WithJournal(j))
+	host := &captureExecutor{}
+	r := NewRuntime(flow.def, host, WithJournal(j))
 
 	res := r.Start(fmt.Sprintf("inst-%d", seed), "exec-1", flow.vars,
 		Event{ID: "s0", Name: "submit", Principal: someone()})
@@ -207,10 +224,37 @@ func runPropSeed(t *testing.T, seed int64) {
 			if isTerminalStatus(r.Status()) {
 				break
 			}
+			node := flow.def.Nodes[r.Ctx.CurrentNode]
+			if len(r.Ctx.Scopes) == 0 && node != nil && (node.Type == "timer" || node.Type == "ai") {
+				assertResumeEq(t, flow.def, r)
+				var step *ExecutionResult
+				if node.Type == "timer" {
+					due, ok := r.NextWakeup()
+					if !ok {
+						t.Fatal("timer missing wakeup")
+					}
+					step = r.WakeDue(due)
+				} else {
+					cmd := host.last()
+					if cmd.Type != DefaultAICommandType || cmd.NodeID != node.ID {
+						t.Fatalf("unexpected inference command: %+v", cmd)
+					}
+					step = r.Feed(Event{ID: "reply-" + cmd.ID, Name: DefaultAIEventType, Payload: map[string]interface{}{
+						"request_id": cmd.ID, "choice": node.Ai.Choose[rng.Intn(len(node.Ai.Choose))],
+						"model": "mock", "model_version": "1", "prompt_version": "1",
+					}})
+				}
+				if step.HasErrors() {
+					t.Fatalf("%s: %v", node.ID, step.Errors)
+				}
+				requireFoldEq(t, flow.def, r)
+				assertResumeEq(t, flow.def, r)
+				continue
+			}
 			evSeq++
 			ev := Event{ID: fmt.Sprintf("ev-%d", evSeq),
 				Name: flow.events[idx], Principal: someone()}
-			if node := flow.def.Nodes[r.Ctx.CurrentNode]; r.Ctx.Status == StatusWaiting &&
+			if r.Ctx.Status == StatusWaiting &&
 				len(r.Ctx.Scopes) == 0 && node != nil && node.RequirePrincipal &&
 				nodeAcceptsEvent(node, ev.Name) {
 				ev.Principal = nil
@@ -222,9 +266,10 @@ func runPropSeed(t *testing.T, seed int64) {
 					t.Fatalf("event %q rejected by the principal gate must not be consumed", ev.ID)
 				}
 				ev.Principal = someone()
-				r.Feed(ev)
-			} else {
-				r.Feed(ev)
+				requireFoldEq(t, flow.def, r)
+			}
+			if got := r.Feed(ev); r.Status() == StatusFailed {
+				t.Fatalf("failed: %v", got.Errors)
 			}
 			requireFoldEq(t, flow.def, r)
 
@@ -234,7 +279,7 @@ func runPropSeed(t *testing.T, seed int64) {
 		}
 	}
 
-	if !isTerminalStatus(r.Status()) {
+	if r.Status() != StatusCompleted {
 		t.Fatalf("random drive stalled in status %s with events %v", r.Status(), flow.events)
 	}
 	assertResumeEq(t, flow.def, r)
