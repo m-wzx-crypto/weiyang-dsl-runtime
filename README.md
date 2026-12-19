@@ -1,14 +1,26 @@
 # Weiyang DSL Runtime
 
-**Validate an AI-generated JSON workflow before it runs, then replay its execution from recorded events.** Weiyang is a Go workflow engine with static analysis, type checking and recovery.
+**A Trustworthy Execution Runtime for AI Agents**
 
-[JSON example](#dsl-example) · [Run the demo](#quick-start) · [Replay and recovery](#deterministic-kernel-journal) · [SaaS infrastructure](#saas-infrastructure)
+Weiyang is an embeddable Go engine for business workflows where people and AI agents make decisions. Your application calls the model. Weiyang checks its response against the choices and output schema you declare in JSON, then records what happened so you can audit and replay the run.
 
-From the repository root, run an approval, audit its recorded actors and replay it in one command (Go 1.22+ and Make):
+[Quick start](#quick-start) · [AI decisions](#ai-native-nodes-bounded-agency) · [Audit and replay](#audit-and-replay) · [Roadmap](ROADMAP.md)
+
+## Try it in five minutes
+
+Run this from the repository root with Go 1.22+ and Make. The demo uses simulated people and needs no model credentials or database.
 
 ```bash
 make demo
 ```
+
+Watch Alice submit a request for 10,001 units. The general manager approves it. The demo then reads the evidence file back from disk, verifies its integrity and reconstructs the moment the request was still waiting for approval.
+
+### What can an AI agent decide?
+
+In the [ticket triage example](#ai-native-nodes-bounded-agency), the model can choose `billing`, `technical` or `other`. If it returns an undeclared choice, the workflow sends the ticket to `manual_review`. The workflow author defines that fallback in advance.
+
+The current runtime constrains routing and structured output. Tool allowlists and cumulative limits on spending and other effects are [planned for M4](ROADMAP.md#m4--bounded-capability).
 
 ### Follow an approval request
 
@@ -359,6 +371,20 @@ for _, line := range dsl.Diff(v1, v2).Changes { fmt.Println(line) }
 ```
 
 W5 turns activation into a fact. A registered version starts as `draft`; `Activator.Activate` moves it to `active` only when the version's registration carries **both** proposer and accountable owner (`ErrAttributionRequired` otherwise) and the acting principal is identified (`ErrPrincipalRequired` otherwise). Identity is not invented twice — hash and attribution come straight from the registry entry. The `draft → active` flip is appended to the journal as a **definition-level** fact (`OccDefActivated`, keyed by `defId`/`defVersion`, never by instance), so "which content went live, who proposed it, who owns it, who let it go live and when" is answerable from the definition ledger alone; if the fact cannot be journaled, the activation itself fails and the state stays `draft`.
+
+## Audit and replay
+
+The [demo](dsl/cmd/demo/main.go) shows how to answer three questions after a run.
+
+| Question | How to answer it |
+| --- | --- |
+| Which rules were active? | Inspect the registered definition, its version and the activation record in the evidence bundle. |
+| Who made the decision? | Read the actor recorded with each event. Set `requirePrincipal` on decision nodes that must reject unattributed input. |
+| What was the state before approval? | Use `FoldTo` at the waiting event's sequence number, then `Fold` over the full log to see the final state. |
+
+`ExportEvidence` packages the definition history, activation records and execution log. In a separate process, `DecodeEvidence` and `VerifyEvidence` check the bundle's internal consistency. Replay uses recorded facts without calling the model or repeating external actions. The host application remains responsible for authenticating actors and establishing the origin of the evidence file.
+
+See the [quick start](#quick-start) to replay a saved file or try changing a recorded actor in a copy.
 
 ## SaaS infrastructure
 
