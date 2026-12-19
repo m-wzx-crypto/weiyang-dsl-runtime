@@ -1,0 +1,16 @@
+{
+  "id": "amount_approval",
+  "version": "2.0",
+  "nodes": [
+    {"id":"start", "type":"start", "transitions":[{"event":"submit","next":"amount_check"}]},
+    {"id":"amount_check", "type":"condition", "transitions":[
+      {"when":"amount > 10000","next":"gm_approve"},
+      {"next":"manager_approve"}
+    ]},
+    {"id":"manager_approve", "type":"approval", "requirePrincipal":true,
+     "transitions":[{"event":"approve","next":"end"}]},
+    {"id":"gm_approve", "type":"approval", "requirePrincipal":true,
+     "transitions":[{"event":"approve","next":"end"}]},
+    {"id":"end", "type":"end"}
+  ]
+}

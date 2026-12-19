@@ -2,7 +2,13 @@
 
 **Validate an AI-generated JSON workflow before it runs, then replay its execution from recorded events.** Weiyang is a Go workflow engine with static analysis, type checking and recovery.
 
-[JSON example](#dsl-example) · [Run the tests](#quick-start) · [Replay and recovery](#deterministic-kernel-journal) · [SaaS infrastructure](#saas-infrastructure)
+[JSON example](#dsl-example) · [Run the demo](#quick-start) · [Replay and recovery](#deterministic-kernel-journal) · [SaaS infrastructure](#saas-infrastructure)
+
+From the repository root, run an approval, audit its recorded actors and replay it in one command (Go 1.22+ and Make):
+
+```bash
+make demo
+```
 
 ### Follow an approval request
 
@@ -49,8 +55,41 @@ deduction or AI calls never block or entangle the state transition.
 
 ### Quick Start
 
+With Go 1.22+ installed, try both sides of the [demo workflow](dsl/cmd/demo/approval.json).
+The first build may download Go dependencies. No database, Docker or model credentials are needed.
+
 ```bash
 cd dsl
+go run ./cmd/demo -amount 10000
+go run ./cmd/demo -amount 10001
+```
+
+Each run simulates a submitter and an approver, writes a new JSON evidence file in
+the system temporary directory, then reads it back and verifies the recorded hashes.
+Look for these lines on the second run (sequence numbers may vary):
+
+```text
+Run      amount=10001 -> gm_approve -> completed
+Audit    #3 submit by alice
+Audit    #13 approve by general-manager
+Replay   #12 waiting at gm_approve -> #18 completed at end
+```
+
+To replay in a fresh process, stay in `dsl/` and replace the path below with the
+printed **Evidence file** path. Replay reconstructs both states from the log without
+resubmitting the request or repeating the approval.
+
+```bash
+go run ./cmd/demo -replay "/path/to/weiyang-123.json"
+```
+
+Try changing `alice` in a copy of the file and replaying the copy. Verification
+should fail before any audit records appear. This checks internal consistency.
+The demo uses simulated identities and does not authenticate the file's origin.
+
+To run the tests from `dsl/`:
+
+```bash
 go test ./... -v
 ```
 
