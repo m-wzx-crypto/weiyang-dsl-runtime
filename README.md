@@ -15,6 +15,10 @@ In [v2.3](docs/tool-budgets.md), the host accepts two requests for 40 credits,
 the runtime reloads the journal, and a third request goes to manual review.
 The budget is 100. Try both demos below.
 
+![Two calls consume 80 out of 100 credits. After restoring the journal the runtime blocks the third call.](https://github.com/m-wzx-crypto/weiyang-dsl-runtime/releases/download/v2.3.0/weiyang-budget.gif)
+
+[v2.3.0 release and demo](https://github.com/m-wzx-crypto/weiyang-dsl-runtime/releases/tag/v2.3.0)
+
 A customer writes *“I was charged twice.”* Your model can classify the ticket as `billing`, `technical` or `other`. What happens if it answers `refund`?
 
 ```bash

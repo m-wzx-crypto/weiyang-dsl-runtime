@@ -8,6 +8,10 @@
 
 ## 每次申请 40，为什么第三次要转人工？
 
+![两次各 40，恢复后累计 80，第三次转人工。](https://github.com/m-wzx-crypto/weiyang-dsl-runtime/releases/download/v2.3.0/weiyang-budget.gif)
+
+[阅读实测文章，比较 100 和 120 两种预算](docs/credits-replay.zh-CN.md)
+
 在仓库根目录执行 `make demo-budget`。示例给 AI 节点设置了 100 个测试积分的累计上限。前两次操作合计 80，程序从日志恢复后收到第三次申请，预计合计 120，于是转人工复核。宿主只收到两条工具命令。
 
 ```text
