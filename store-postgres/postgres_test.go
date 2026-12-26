@@ -342,3 +342,63 @@ func TestDecodeOccurrenceJSONNumbers(t *testing.T) {
 		t.Errorf("outcome numbers changed: %#v", occ.Outcome)
 	}
 }
+
+func TestPostgres_ToolBudgetAcrossManagers(t *testing.T) {
+	dsn, driver := os.Getenv("TEST_POSTGRES_DSN"), os.Getenv("TEST_POSTGRES_DRIVER")
+	if dsn == "" || driver == "" {
+		t.Skip("Postgres integration disabled")
+	}
+	db, err := sql.Open(driver, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := Migrate(context.Background(), db); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile("../dsl/cmd/budget/credits.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, err := dsl.ParseDSL(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req string
+	calls := 0
+	host := dsl.SideEffectFunc(func(_ *dsl.ExecutionContext, cmd dsl.SideEffectCommand) dsl.SideEffectResult {
+		if cmd.Type == dsl.ToolCommandType {
+			calls++
+		} else {
+			req = cmd.ID
+		}
+		return dsl.SideEffectResult{Status: "completed", CommandID: cmd.ID}
+	})
+	journal := NewPostgresJournal(db)
+	manager := func() *dsl.Manager {
+		return dsl.NewManager([]*dsl.ProcessDef{def}, host, dsl.WithManagerStore(NewPostgresInstanceStore(db)), dsl.WithManagerJournal(journal))
+	}
+	inst := fmt.Sprintf("pg-budget-%d", time.Now().UnixNano())
+	if res, err := manager().Start(def.ID, inst, "tenant", nil, dsl.Event{ID: "s", Name: "submit"}); err != nil || res.HasErrors() {
+		t.Fatalf("start %v %v", err, res)
+	}
+	for i := 1; i <= 3; i++ {
+		ev := dsl.Event{ID: fmt.Sprint(i), Name: dsl.DefaultAIEventType, Payload: map[string]interface{}{
+			"request_id": req, "model": "mock", "model_version": "1", "prompt_version": "1",
+			"tool": "credit", "arguments": map[string]interface{}{"account": "A", "units": 40}}}
+		if res, err := manager().Feed(inst, ev); err != nil || res.HasErrors() {
+			t.Fatalf("round %d: %v %v", i, err, res)
+		}
+	}
+	log, err := journal.LoadOccurrences(inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, err := dsl.Fold(def, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || ctx.CurrentNode != "manual_review" || len(ctx.ToolCharges) != 2 || ctx.ToolCharges[0].Amount != 40 {
+		t.Fatalf("calls=%d node=%s charges=%v", calls, ctx.CurrentNode, ctx.ToolCharges)
+	}
+}

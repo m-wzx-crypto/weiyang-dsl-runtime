@@ -144,6 +144,15 @@ func NewRuntime(def *ProcessDef, sideEffects SideEffectExecutor, opts ...Runtime
 	if r.Ctx != nil && r.Ctx.Journal != nil && r.Journal == nil {
 		r.Journal = r.Ctx.Journal
 	}
+	if r.Journal == nil && r.Ctx != nil && def != nil {
+		for _, n := range def.Nodes {
+			if n != nil && n.Ai != nil && len(n.Ai.Tools) > 0 {
+				r.Journal = NewMemoryJournal()
+				r.Ctx.Journal = r.Journal
+				break
+			}
+		}
+	}
 	return r
 }
 
@@ -278,6 +287,10 @@ func (r *Runtime) Feed(ev Event) *ExecutionResult {
 		return res
 	}
 
+	if err := r.matchToolRequest(ev); err != nil {
+		res.Errors = append(res.Errors, err)
+		return res
+	}
 	if !r.Ctx.AcceptEvent(ev) {
 		res.Errors = append(res.Errors, fmt.Errorf("idempotency: duplicate event %q ignored", ev.ID))
 		return res
@@ -289,6 +302,11 @@ func (r *Runtime) Feed(ev Event) *ExecutionResult {
 		for _, b := range scope.Branches {
 			if b.Status == StatusWaiting {
 				// 分支推进产生的副作用与错误全部并入本次结果，不再丢弃。
+				if _, tool := ev.Payload["tool"]; tool {
+					if w := r.Ctx.Waitings[b.ID]; w == nil || w.Kind != waitKindAI || w.RequestID != ev.Payload["request_id"] {
+						continue
+					}
+				}
 				if r.feedBranch(scope, b, res) {
 					routed = true
 				}
@@ -315,6 +333,11 @@ func (r *Runtime) Feed(ev Event) *ExecutionResult {
 	}
 
 	// 实例级事件推进:离开等待点,清除其等待槽(deadline 不再触发)。
+	if w := r.Ctx.Waitings[instanceSlot]; w != nil && w.Kind == waitKindAI {
+		if node := r.Def.Nodes[w.NodeID]; node != nil && ev.Name == aiEventName(node) && r.handleTool(node, instanceSlot, res) {
+			return res
+		}
+	}
 	r.clearWaiting(instanceSlot)
 	return r.drain(res)
 }
@@ -393,16 +416,16 @@ func (r *Runtime) parkInstance(node *Node, res *ExecutionResult) {
 	}
 	r.parkWaiting(instanceSlot, node)
 	if node.Type == "ai" {
-		r.emitAIRequest(node, instanceSlot, res)
+		r.emitAIRequest(node, instanceSlot, res, nil)
 	}
 }
 
 // emitAIRequest 派发 ai 节点的推理命令(自动获得 outbox 记账)。请求命令的
 // 幂等键回写等待槽并进入载荷(request_id):并行分支的结果回调据此精确关联。
-func (r *Runtime) emitAIRequest(node *Node, slotKey string, res *ExecutionResult) {
+func (r *Runtime) emitAIRequest(node *Node, slotKey string, res *ExecutionResult, previous map[string]interface{}) {
 	// 命令 ID 与 ToCommand 同构(含访问序号与分支后缀),先算出以便写入载荷。
 	cmdID := aiRequestCommandID(r.Ctx.ExecutionID, node.ID, r.Ctx.VisitOf(node.ID), slotKey)
-	raw, err := buildAIRequest(node, r.Ctx.Variables, cmdID)
+	raw, err := buildAIRequest(node, r.Ctx.Variables, cmdID, previous)
 	if err != nil {
 		res.Errors = append(res.Errors, fmt.Errorf("ai node %q: build request: %w", node.ID, err))
 		r.Ctx.setStatus(StatusFailed)
@@ -573,7 +596,7 @@ func (r *Runtime) advanceBranch(scope *ParallelScope, branch *BranchState, res *
 			}
 			r.parkWaiting(branch.ID, node)
 			if node.Type == "ai" {
-				r.emitAIRequest(node, branch.ID, res)
+				r.emitAIRequest(node, branch.ID, res, nil)
 			}
 			branch.Status = StatusWaiting
 			r.journalBranch(scope.ForkNode, branch)
@@ -748,6 +771,9 @@ func (r *Runtime) feedAI(scope *ParallelScope, b *BranchState, node *Node, res *
 		if w == nil || w.RequestID != result.RequestID {
 			return false
 		}
+	}
+	if r.handleTool(node, b.ID, res) {
+		return true
 	}
 	r.Ctx.IncrVisit(node.ID)
 	next, escalated, err := resolveAINextDetailed(r.Def, r.Ctx, node, result)
@@ -934,10 +960,35 @@ func (r *Runtime) dispatchSideEffects(cmds []SideEffectCommand) []SideEffectComm
 
 // deliver 派发单个命令:记账 issued → 执行 → 记账 result → 补偿入栈。
 func (r *Runtime) deliver(cmd SideEffectCommand) SideEffectResult {
+	if cmd.Type == ToolCommandType {
+		return SideEffectResult{CommandID: cmd.ID, Status: "failed", Permanent: true, Error: fmt.Errorf("reserved command type %q", cmd.Type)}
+	}
+	return r.deliverCharged(cmd, nil)
+}
+
+func (r *Runtime) deliverCharged(cmd SideEffectCommand, charge *ToolCharge) SideEffectResult {
+	if charge != nil && r.Ctx.JournalErr != nil {
+		return SideEffectResult{Status: "failed", Error: r.Ctx.JournalErr}
+	}
 	r.Ctx.record(OccCommandIssued, func(o *Occurrence) {
+		o.ToolCharge = charge
+		if charge != nil {
+			o.Actor = r.Ctx.CurrentEvent.Principal.clone()
+		}
 		cp := cmd
 		o.Command = &cp
 	})
+	if charge != nil {
+		if r.Ctx.JournalErr != nil {
+			return SideEffectResult{Status: "failed", Error: r.Ctx.JournalErr}
+		}
+		r.Ctx.ToolCharges = append(r.Ctx.ToolCharges, *charge)
+	}
+	return r.executeIssued(cmd)
+}
+
+// executeIssued also handles delivery of pending, already reserved outbox commands.
+func (r *Runtime) executeIssued(cmd SideEffectCommand) SideEffectResult {
 	var result SideEffectResult
 	if r.Orchestrator != nil {
 		result = r.Orchestrator.Execute(r.Ctx, cmd)

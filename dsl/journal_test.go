@@ -59,6 +59,9 @@ func requireFoldEq(t *testing.T, def *ProcessDef, r *Runtime) {
 }
 
 func compareCtx(a, b executionContextJSON) error {
+	if !reflect.DeepEqual(a.ToolCharges, b.ToolCharges) {
+		return fmt.Errorf("tool charges differ: %v != %v", a.ToolCharges, b.ToolCharges)
+	}
 	eqStr := func(field, x, y string) error {
 		if x != y {
 			return fmt.Errorf("%s: %q != %q", field, x, y)

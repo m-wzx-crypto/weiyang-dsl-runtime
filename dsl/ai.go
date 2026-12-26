@@ -55,6 +55,7 @@ const (
 
 // AIConfig 描述 ai 节点的推理契约。
 type AIConfig struct {
+	ToolPolicy
 	// Type 是推理命令类型(宿主 SideEffectExecutor 据此路由),默认 ai_infer。
 	Type string
 	// Target 是推理命令目标,默认 llm。
@@ -158,6 +159,10 @@ func parseAIResult(payload map[string]interface{}) AIResult {
 	if o, ok := payload["output"].(map[string]interface{}); ok {
 		r.Output = o
 	}
+	if _, tool := payload["tool"]; tool {
+		// Only Runtime.handleTool can authorize a dispatch. Step alone fails closed.
+		r.Error = "tool request did not complete"
+	}
 	return r
 }
 
@@ -184,20 +189,36 @@ func resolveAINextDetailed(def *ProcessDef, ctx *ExecutionContext, node *Node, r
 		return onError("inference failed: " + result.Error)
 	}
 
+	reject := func(reason string) (string, bool, error) {
+		ctx.record(OccAIBlocked, func(o *Occurrence) {
+			o.NodeID = node.ID
+			o.ErrText = reason
+			o.CommandID = result.RequestID
+			if ctx.CurrentEvent != nil {
+				o.Actor = ctx.CurrentEvent.Principal.clone()
+			}
+		})
+		return onError(reason)
+	}
 	for name, t := range ai.OutputTypes {
 		v, ok := result.Output[name]
 		if !ok {
-			return onError(fmt.Sprintf("output %q missing in ai result", name))
+			return reject(fmt.Sprintf("output %q missing in ai result", name))
 		}
 		if err := checkAssignable(name, t, v); err != nil {
-			return onError(err.Error())
+			return reject(err.Error())
 		}
-		ctx.SetVariable(name, v)
 	}
 
+	// Validate the entire result before writing even one output variable.
+	commit := func() {
+		for name := range ai.OutputTypes {
+			ctx.SetVariable(name, result.Output[name])
+		}
+	}
 	if len(ai.Choose) > 0 {
 		if result.Choice == "" {
-			return onError("empty choice under bounded agency")
+			return reject("empty choice under bounded agency")
 		}
 		allowed := false
 		for _, c := range ai.Choose {
@@ -207,16 +228,18 @@ func resolveAINextDetailed(def *ProcessDef, ctx *ExecutionContext, node *Node, r
 			}
 		}
 		if !allowed {
-			return onError(fmt.Sprintf("choice %q outside declared candidates (bounded agency)", result.Choice))
+			return reject(fmt.Sprintf("choice %q outside declared candidates (bounded agency)", result.Choice))
 		}
 		for _, tr := range node.Transitions {
 			if tr.Case == result.Choice {
+				commit()
 				return tr.Next, false, nil
 			}
 		}
-		return onError(fmt.Sprintf("no case transition for choice %q", result.Choice))
+		return reject(fmt.Sprintf("no case transition for choice %q", result.Choice))
 	}
 
+	commit()
 	next, err := evalWhenChain(node, ctx.Variables, ctx.engine())
 	if err != nil {
 		return "", false, err
@@ -276,7 +299,7 @@ func aiRequestCommandID(executionID, nodeID string, visit int, slotKey string) s
 
 // buildAIRequest 构造推理命令载荷(命令本身由 Runtime 经 deliver 派发,
 // 自动获得 outbox 语义)。
-func buildAIRequest(node *Node, vars map[string]interface{}, requestID string) ([]byte, error) {
+func buildAIRequest(node *Node, vars map[string]interface{}, requestID string, previous map[string]interface{}) ([]byte, error) {
 	payload := map[string]interface{}{
 		"node":           node.ID,
 		"prompt":         renderPrompt(node.Ai.Prompt, vars),
@@ -288,6 +311,14 @@ func buildAIRequest(node *Node, vars map[string]interface{}, requestID string) (
 	}
 	if len(node.Ai.Choose) > 0 {
 		payload["candidates"] = node.Ai.Choose
+	}
+	if len(node.Ai.Tools) > 0 {
+		payload["tools"] = node.Ai.Tools
+		payload["max_iterations"] = node.Ai.MaxIterations
+		payload["effectBudget"] = node.Ai.EffectBudget
+		if previous != nil {
+			payload["tool_result"] = previous
+		}
 	}
 	return json.Marshal(payload)
 }

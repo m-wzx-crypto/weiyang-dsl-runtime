@@ -60,6 +60,8 @@ const (
 	// InstanceID/ExecutionID 恒空,DefID/DefVersion 携带定义键。激活即事实:
 	// draft → active 的跃迁与"谁批的"一起入账,规则行为的变更史由此可审。
 	OccDefActivated // 定义版本激活(draft → active)
+	OccToolBlocked  // Tool rejection and its reason
+	OccAIBlocked    // Invalid final choice or output schema
 )
 
 // 迁移成因的规范取值:Occurrence.TransitionReason 与 BranchState.TransitionReason
@@ -78,7 +80,7 @@ func (k OccKind) String() string {
 		"scope_pushed", "scope_popped", "branch_updated",
 		"waiting_set", "waiting_cleared", "woke",
 		"command_issued", "command_result", "compensation_pushed", "compensation_fired",
-		"def_activated",
+		"def_activated", "tool_blocked", "ai_blocked",
 	}
 	if int(k) >= 0 && int(k) < len(names) {
 		return names[k]
@@ -133,6 +135,8 @@ type Occurrence struct {
 	// OccScopePushed:压栈时刻的作用域快照(深拷贝)
 	Scope *ParallelScope `json:"scope,omitempty"`
 
+	ToolCharge *ToolCharge `json:"toolCharge,omitempty"`
+	ToolName   string      `json:"toolName,omitempty"`
 	// OccCommandIssued
 	Command *SideEffectCommand `json:"command,omitempty"`
 
@@ -325,7 +329,11 @@ func applyOcc(ctx *ExecutionContext, occ *Occurrence) error {
 		ctx.CurrentEvent = nil
 		delete(ctx.Waitings, occ.Slot)
 	case OccCommandIssued:
-		// 纯审计/outbox 事实,不落上下文。
+		if occ.ToolCharge != nil {
+			ctx.ToolCharges = append(ctx.ToolCharges, *occ.ToolCharge)
+		}
+	case OccToolBlocked, OccAIBlocked:
+	// Audit only. The following transition records escalation.
 	case OccDefActivated:
 		// 定义级事实(M2):规则账,与实例账分账——不落实例上下文。
 		// 激活史的折叠见 activation.go 的 foldActivation。

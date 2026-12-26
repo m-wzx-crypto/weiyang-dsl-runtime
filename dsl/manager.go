@@ -193,7 +193,14 @@ func (m *Manager) load(instanceID string) (*ProcessDef, *Runtime, *InstanceRecor
 	rt.Ctx.TenantID = rec.TenantID
 	// outbox 补投(先于任何新事件,保证旧命令先于新状态变更被解决)。
 	for _, cmd := range PendingCommands(occs) {
-		rt.deliver(cmd)
+		if cmd.Type == ToolCommandType {
+			// The original issuance already debited this call. Keep the same key.
+			if err := rt.redeliverTool(cmd); err != nil {
+				return nil, nil, nil, err
+			}
+		} else {
+			rt.deliver(cmd)
+		}
 	}
 	return def, rt, rec, nil
 }

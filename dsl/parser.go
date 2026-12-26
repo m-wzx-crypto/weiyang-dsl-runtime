@@ -124,6 +124,7 @@ type rawNode struct {
 
 // rawAIConfig 是 ai 节点推理契约的原文形态。
 type rawAIConfig struct {
+	ToolPolicy
 	Type    string                     `json:"type"`
 	Target  string                     `json:"target"`
 	Prompt  string                     `json:"prompt"`
@@ -246,12 +247,13 @@ func parseCore(raw *rawDSL, v2 bool) (*ProcessDef, error) {
 			node.RequirePrincipal = rn.RequirePrincipal
 			if rn.Ai != nil {
 				ai := &AIConfig{
-					Type:    rn.Ai.Type,
-					Target:  rn.Ai.Target,
-					Prompt:  rn.Ai.Prompt,
-					Event:   rn.Ai.Event,
-					Choose:  rn.Ai.Choose,
-					OnError: rn.Ai.OnError,
+					ToolPolicy: rn.Ai.ToolPolicy,
+					Type:       rn.Ai.Type,
+					Target:     rn.Ai.Target,
+					Prompt:     rn.Ai.Prompt,
+					Event:      rn.Ai.Event,
+					Choose:     rn.Ai.Choose,
+					OnError:    rn.Ai.OnError,
 				}
 				if len(rn.Ai.Output) > 0 {
 					ai.OutputSpecs = make(map[string]json.RawMessage, len(rn.Ai.Output))

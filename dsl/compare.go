@@ -7,14 +7,23 @@ import (
 
 // compare.go — M3a(W6):同一定义两次执行的运行对比 v1。
 //
-// 成本在 M4 的真实效果预算落地前,以"被接受的模型决策数"为代理指标:统计
+// 工具预算按节点独立统计。模型推理次数以"被接受的模型决策数"为代理指标:统计
 // OccEventConsumed 且 Actor.Kind=model 的事实,而不是 AI 命令派发次数,避免
 // outbox 重试把一次推理重复计费。升级率的分母是被接受的领域事件决策数;
 // 升级只认显式迁移成因(Occurrence/BranchState 的 TransitionReason),
 // deadline 迁移与 AI onError 升级在线性与并行分支上同口径统计。
 
+// ToolMetrics counts issued reservations and rejections for one AI node.
+type ToolMetrics struct {
+	Calls   int   `json:"calls"`
+	Amount  int64 `json:"amount"`
+	Blocked int   `json:"blocked"`
+}
+
 // RunMetrics 是一次执行的可比较指标集。
 type RunMetrics struct {
+	Tools map[string]ToolMetrics `json:"tools,omitempty"`
+
 	InstanceID     string   `json:"instanceId"`
 	ExecutionID    string   `json:"executionId"`
 	Status         string   `json:"status"`
@@ -119,6 +128,25 @@ func metricsForRun(def *ProcessDef, occs []Occurrence) (RunMetrics, error) {
 		}
 
 		switch occ.Kind {
+		case OccToolBlocked, OccCommandIssued:
+			if (occ.Kind == OccCommandIssued && occ.ToolCharge == nil) || (occ.Kind == OccToolBlocked && occ.NodeID == "") {
+				continue
+			}
+			if m.Tools == nil {
+				m.Tools = map[string]ToolMetrics{}
+			}
+			node := occ.NodeID
+			if occ.ToolCharge != nil {
+				node = occ.ToolCharge.NodeID
+			}
+			tm := m.Tools[node]
+			if occ.Kind == OccToolBlocked {
+				tm.Blocked++
+			} else {
+				tm.Calls++
+				tm.Amount += occ.ToolCharge.Amount
+			}
+			m.Tools[node] = tm
 		case OccEventConsumed:
 			if occ.Event != nil && occ.Event.Name != "" {
 				m.Decisions++

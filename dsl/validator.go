@@ -60,6 +60,13 @@ func Validate(def *ProcessDef) ValidationResult {
 	for id, node := range def.Nodes {
 		path := fmt.Sprintf("nodes[%s]", id)
 
+		for i := range node.SideEffects {
+			for se := &node.SideEffects[i]; se != nil; se = se.Compensation {
+				if se.Type == ToolCommandType {
+					result.AddError(path+".sideEffects", "ai_tool is reserved for declared AI tools")
+				}
+			}
+		}
 		if node.ID == "" {
 			result.AddError(path+".id", "node id is required")
 		}
@@ -86,6 +93,12 @@ func Validate(def *ProcessDef) ValidationResult {
 			if node.Ai == nil {
 				result.AddError(path+".ai", "ai node requires an \"ai\" config block")
 			} else {
+				if err := node.Ai.ToolPolicy.validate(); err != nil {
+					result.AddError(path+".ai.tools", err.Error())
+				}
+				if node.Ai.Type == ToolCommandType {
+					result.AddError(path+".ai.type", "ai_tool is reserved")
+				}
 				if strings.TrimSpace(node.Ai.Prompt) == "" {
 					result.AddError(path+".ai.prompt", "ai node requires a non-empty prompt")
 				}

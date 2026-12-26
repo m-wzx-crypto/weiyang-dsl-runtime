@@ -91,6 +91,13 @@ var w4NodeFieldOrder = []struct {
 		}
 		return n.Deadline.Next
 	}},
+	{"ai.tools", func(n *Node) string {
+		if n.Ai == nil || len(n.Ai.Tools) == 0 {
+			return ""
+		}
+		data, _ := canonicalBytes(n.Ai.ToolPolicy)
+		return string(data)
+	}},
 	{"ai.prompt", func(n *Node) string {
 		if n.Ai == nil {
 			return ""

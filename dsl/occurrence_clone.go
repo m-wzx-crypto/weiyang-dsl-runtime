@@ -8,6 +8,10 @@ package dsl
 
 func cloneOccurrence(occ Occurrence) Occurrence {
 	cp := occ
+	if occ.ToolCharge != nil {
+		c := *occ.ToolCharge
+		cp.ToolCharge = &c
+	}
 	cp.Actor = occ.Actor.clone()
 	cp.Event = cloneEvent(occ.Event)
 	cp.VarValue = deepCopyValue(occ.VarValue)

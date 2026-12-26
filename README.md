@@ -10,11 +10,17 @@ Weiyang is an embeddable Go workflow engine. Define the routes an AI agent can t
 
 ## Try it in five minutes
 
+**What happens when three valid tool calls add up to more than the budget?**
+In [v2.3](docs/tool-budgets.md), the host accepts two requests for 40 credits,
+the runtime reloads the journal, and a third request goes to manual review.
+The budget is 100. Try both demos below.
+
 A customer writes *“I was charged twice.”* Your model can classify the ticket as `billing`, `technical` or `other`. What happens if it answers `refund`?
 
 ```bash
 git clone https://github.com/m-wzx-crypto/weiyang-dsl-runtime.git
 cd weiyang-dsl-runtime
+make demo-budget
 make demo-ai
 ```
 
@@ -25,14 +31,15 @@ Model reply: refund    Route: manual_review   Replay: manual_review
 
 The [workflow](dsl/cmd/triage/triage.json) sends undeclared choices to human review through `onError`. The [Go example](dsl/cmd/triage/main.go) reconstructs both routes from recorded events and checks them against the live runs. No refund tool is involved.
 
-Both demos use simulated inputs. You need Go 1.22+ and Make, with no model credentials or database. Without Make, run `cd dsl` and then `go run ./cmd/triage` or `go run ./cmd/demo`.
+All demos use simulated inputs. You need Go 1.22+ and Make, with no model credentials or database. Without Make, run `cd dsl` and then `go run ./cmd/budget`, `go run ./cmd/triage` or `go run ./cmd/demo`.
 
 | What to try from the repository root | Command | What to look for |
 | --- | --- | --- |
+| Test a cumulative budget | `make demo-budget` | Two host calls, then `tool_blocked` after recovery |
 | Compare two model replies | `make demo-ai` | The recorded and replayed routes agree |
 | Audit an approval | `make demo` | A JSON evidence file and the state before approval |
 
-Your application calls the model and authenticates actors. Weiyang checks declared choices and structured output. Tool allowlists and cumulative spending limits are [planned for M4](ROADMAP.md#m4--bounded-capability).
+Your application calls the model and authenticates actors. Weiyang checks declared choices and structured output. [Tool policies](docs/tool-budgets.md) limit dispatches, amount, frequency and distinct targets per AI node in each workflow instance.
 
 ### Follow an approval request
 
@@ -325,7 +332,7 @@ Phase 4 adds a first-class `ai` node built on the v2 contracts. The design princ
 
 Execution model:
 
-1. On arrival the node emits an **inference command** (`ai_infer`) — prompt (variable-interpolated), output schema and candidate list included — as a regular journaled side effect. A crash mid-inference is recovered through the outbox: no lost or duplicated requests.
+1. On arrival the node emits an **inference command** (`ai_infer`) — prompt (variable-interpolated), output schema and candidate list included — as a regular journaled side effect. The outbox supports retries. The host must deduplicate requests by command ID.
 2. The instance parks until the host feeds the callback event (default `ai_result`) with `{choice, output, error, model, model_version, prompt_version}`. The last three keys are the **inference attribution** the host reports back as data (the kernel never calls any model — design principle 3): the engine freezes them into a model principal on the event, so the journal answers *"which model, which prompt version made this decision"* without inspecting payloads.
 3. The engine validates `output` against the declared schema (violations escalate to `onError` — model misbehavior never corrupts variables), then routes by `case` under bounded agency: a choice outside the declared candidates **cannot** move the flow anywhere but the escalation path.
 4. Without `choose`, the node degrades to a structured-enrichment node: outputs become variables and routing follows plain `when` conditions — the DSL stays in charge either way.

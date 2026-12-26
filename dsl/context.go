@@ -103,6 +103,9 @@ type ExecutionContext struct {
 	// 副作用按完成顺序入栈,失败补偿时逆序发射。
 	UndoStack []UndoEntry
 
+	// ToolCharges stores issued tool reservations across visits and recovery.
+	ToolCharges []ToolCharge
+
 	// VisitCounts 记录每个节点被执行的次数:用于派生幂等键,保证环路流程二次
 	// 经过同一节点时副作用/唤醒命令不会被误去重。
 	VisitCounts map[string]int
@@ -490,6 +493,7 @@ func (c *ExecutionContext) Snapshot() *ExecutionContext {
 		Waitings:          copyWaitings(c.Waitings),
 		SideEffectResults: results,
 		UndoStack:         undo,
+		ToolCharges:       append([]ToolCharge(nil), c.ToolCharges...),
 		VisitCounts:       copyVisitCounts(c.VisitCounts),
 		Attempt:           c.Attempt,
 		StartedAt:         c.StartedAt,
@@ -569,6 +573,7 @@ type executionContextJSON struct {
 	Waitings          map[string]*WaitingState `json:"waitings,omitempty"`
 	SideEffectResults []sideEffectResultJSON   `json:"sideEffectResults,omitempty"`
 	UndoStack         []UndoEntry              `json:"undoStack,omitempty"`
+	ToolCharges       []ToolCharge             `json:"toolCharges,omitempty"`
 	VisitCounts       map[string]int           `json:"visitCounts,omitempty"`
 	Attempt           int                      `json:"attempt,omitempty"`
 	StartedAt         time.Time                `json:"startedAt,omitempty"`
@@ -634,6 +639,7 @@ func (c *ExecutionContext) MarshalJSON() ([]byte, error) {
 		Waitings:          c.Waitings,
 		SideEffectResults: resultsToJSON(c.SideEffectResults),
 		UndoStack:         c.UndoStack,
+		ToolCharges:       c.ToolCharges,
 		VisitCounts:       c.VisitCounts,
 		Attempt:           c.Attempt,
 		StartedAt:         c.StartedAt,
@@ -673,6 +679,7 @@ func (c *ExecutionContext) UnmarshalJSON(data []byte) error {
 	}
 	c.SideEffectResults = resultsFromJSON(s.SideEffectResults)
 	c.UndoStack = s.UndoStack
+	c.ToolCharges = s.ToolCharges
 	c.VisitCounts = s.VisitCounts
 	if c.VisitCounts == nil {
 		c.VisitCounts = map[string]int{}

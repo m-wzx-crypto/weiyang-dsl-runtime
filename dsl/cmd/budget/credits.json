@@ -1,0 +1,29 @@
+{
+  "id": "credits",
+  "version": "2.0",
+  "nodes": [
+    {"id": "start", "type": "start", "transitions": [{"event": "submit", "next": "agent"}]},
+    {
+      "id": "agent",
+      "type": "ai",
+      "requirePrincipal": true,
+      "ai": {
+        "prompt": "Allocate test credits to the requested accounts.",
+        "tools": {
+          "credit": {
+            "parameters": {"account": "string", "units": "number"},
+            "amountParam": "units",
+            "targetParam": "account"
+          }
+        },
+        "max_iterations": 5,
+        "effectBudget": {"maxAmount": 100, "maxPerMinute": 4, "maxTargets": 2},
+        "onError": "manual_review"
+      },
+      "transitions": [{"next": "end"}]
+    },
+    {"id": "manual_review", "type": "approval", "requirePrincipal": true,
+     "transitions": [{"event": "approve", "next": "end"}]},
+    {"id": "end", "type": "end"}
+  ]
+}

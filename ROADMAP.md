@@ -24,11 +24,10 @@ different set of guarantees becomes necessary:
 | …emit malformed output | validate output against a declared schema before it can touch state | **done** |
 | …not be explainable later | record *which* model, *which* prompt version, *which* person produced each decision | **done** — principals (M1, gate green) |
 | …change under you | reconstruct any past execution exactly, and compare it against another | **done** — replay/comparison/evidence (M3, gate green) |
-| …cost money or cause harm | make cost and blast radius declared, first-class limits | **missing** |
+| …cost money or cause harm | bound tool amounts, rates and distinct targets per instance and node | **done** (M4, gate green) |
 | …fail as a normal mode | treat failure rate as an observable, not as an exception branch | **missing** |
 
-The engine is already good at the first two rows. **Most of this roadmap is about
-the other four.**
+The next milestones cover declared autonomy and verifiable intent.
 
 ---
 
@@ -138,7 +137,7 @@ resume, run comparison, canonical hash chains and offline tamper detection compl
 
 ### M4 — Bounded capability
 
-Extend bounded agency from routing to tools.
+**Status: gate green** ([M4 tests](dsl/m4_gate_test.go), [demo and integration guide](docs/tool-budgets.md)).
 - `ai` nodes declare a tool whitelist; each tool's parameters are schema-validated.
 - The tool-call loop is bounded by `max_iterations` **and** an effect budget —
   amount, rate, and blast radius — not only a token/cost budget.
